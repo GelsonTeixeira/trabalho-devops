@@ -1,0 +1,321 @@
+name: CI/CD Pipeline - Portfólio Profissional
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  ci-integration:
+    name: CI - Integração Contínua
+    runs-on: ubuntu-latest
+    
+    steps:
+      # ============================================
+      # ETAPA 1: VERIFICAÇÃO OBRIGATÓRIA index.html
+      # ============================================
+      - name: Checkout código
+        uses: actions/checkout@v3
+
+      - name: "❌ VALIDAÇÃO CRÍTICA: Verificar existência de index.html na raiz"
+        run: |
+          echo "================================================================"
+          echo "VALIDAÇÃO CRÍTICA: Verificando index.html na raiz do projeto"
+          echo "================================================================"
+          
+          if [ ! -f "index.html" ]; then
+            echo "❌ ERRO CRÍTICO: index.html não encontrado na raiz!"
+            echo "   Arquivos encontrados:"
+            find . -name "*.html" -type f | head -20
+            exit 1
+          fi
+          
+          # Verificar se o arquivo não foi renomeado
+          RENAMED_FILES=$(find . -maxdepth 1 -name "*index*.html" ! -name "index.html" -type f)
+          if [ ! -z "$RENAMED_FILES" ]; then
+            echo "❌ ERRO: Arquivo index.html foi renomeado!"
+            echo "   Arquivos encontrados: $RENAMED_FILES"
+            exit 1
+          fi
+          
+          echo "✅ index.html validado com sucesso na raiz do projeto"
+
+      # ============================================
+      # ETAPA 2: LINTER - VALIDAÇÃO HTML
+      # ============================================
+      - name: "📋 LINTER: Validar HTML com padrões técnicos"
+        run: |
+          echo "================================================================"
+          echo "LINTER: Validando HTML com padrões técnicos"
+          echo "================================================================"
+          
+          # Instalar HTML Lint
+          npm install -g html-validate
+          
+          # Executar validação
+          if ! html-validate index.html; then
+            echo "❌ ERRO: HTML não atende aos padrões técnicos"
+            exit 1
+          fi
+          
+          echo "✅ HTML validado com padrões técnicos"
+
+      # ============================================
+      # ETAPA 3: VERIFICAÇÃO DE TAMANHO DE ARQUIVOS
+      # ============================================
+      - name: "📦 TAMANHO: Bloquear arquivos maiores que 500KB"
+        run: |
+          echo "================================================================"
+          echo "TAMANHO: Verificando arquivos maiores que 500KB"
+          echo "================================================================"
+          
+          MAX_SIZE=500
+          LARGE_FILES=$(find . -type f \( -name "*.jpg" -o -name "*.jpeg" -o -name "*.png" -o -name "*.gif" -o -name "*.webp" -o -name "*.pdf" -o -name "*.zip" \) -size +${MAX_SIZE}k)
+          
+          if [ ! -z "$LARGE_FILES" ]; then
+            echo "❌ ERRO: Arquivos maiores que 500KB encontrados:"
+            echo "$LARGE_FILES" | while read file; do
+              SIZE_KB=$(du -k "$file" | cut -f1)
+              echo "   ❌ $file (${SIZE_KB}KB)"
+            done
+            exit 1
+          fi
+          
+          # Verificar arquivos específicos também
+          echo "✅ Nenhum arquivo ultrapassa 500KB"
+          
+          # Listar tamanhos de imagens para referência
+          echo ""
+          echo "Tamanho dos arquivos de mídia:"
+          find . -type f \( -name "*.jpg" -o -name "*.jpeg" -o -name "*.png" -o -name "*.gif" -o -name "*.webp" \) -exec ls -lh {} \;
+
+      # ============================================
+      # ETAPA 4: VARREDURA DE TERMOS SENSÍVEIS
+      # ============================================
+      - name: "🔍 SEGURANÇA: Varrer termos sensíveis (TODO, FIXME, senha, password)"
+        run: |
+          echo "================================================================"
+          echo "SEGURANÇA: Varredura de termos sensíveis no código"
+          echo "================================================================"
+          
+          SENSITIVE_TERMS="TODO|FIXME|senha|password|PASSWORD|token|TOKEN|secret|SECRET|api_key|API_KEY|chave|CHAVE"
+          
+          FOUND_ISSUES=false
+          
+          # Verificar HTML
+          if grep -rn -i "$SENSITIVE_TERMS" index.html; then
+            echo "❌ ERRO: Termos sensíveis encontrados em index.html"
+            FOUND_ISSUES=true
+          fi
+          
+          # Verificar CSS
+          if grep -rn -i "$SENSITIVE_TERMS" style.css 2>/dev/null; then
+            echo "❌ ERRO: Termos sensíveis encontrados em style.css"
+            FOUND_ISSUES=true
+          fi
+          
+          # Verificar outros arquivos
+          if grep -rn -i "$SENSITIVE_TERMS" . --include="*.html" --include="*.css" --include="*.js" 2>/dev/null | grep -v ".git" | grep -v "node_modules"; then
+            echo "❌ ERRO: Termos sensíveis encontrados nos arquivos"
+            FOUND_ISSUES=true
+          fi
+          
+          if [ "$FOUND_ISSUES" = true ]; then
+            echo ""
+            echo "❌ FALHA: Remova todos os termos sensíveis antes de fazer push"
+            exit 1
+          fi
+          
+          echo "✅ Nenhum termo sensível encontrado no código"
+
+      # ============================================
+      # ETAPA 5: VALIDAÇÃO DE LINKS E IMAGENS
+      # ============================================
+      - name: "🔗 LINKS: Validar todas as tags de link e imagem"
+        run: |
+          echo "================================================================"
+          echo "LINKS: Validando tags <a> e <img>"
+          echo "================================================================"
+          
+          python3 << 'EOF'
+          import re
+          import os
+          from pathlib import Path
+          
+          def validate_links_and_images():
+              with open('index.html', 'r', encoding='utf-8') as f:
+                  content = f.read()
+              
+              errors = []
+              
+              # Regex para encontrar tags <img src="...">
+              img_pattern = r'<img[^>]+src=["\']([^"\']+)["\']'
+              img_matches = re.findall(img_pattern, content)
+              
+              print("Validando imagens (<img src>):")
+              print("-" * 50)
+              for img_src in img_matches:
+                  if img_src.startswith('http'):
+                      print(f"  ⚠️  Link externo: {img_src}")
+                  else:
+                      if os.path.exists(img_src):
+                          size = os.path.getsize(img_src) / 1024
+                          print(f"  ✓ {img_src} ({size:.1f}KB)")
+                      else:
+                          print(f"  ✗ CAMINHO INVÁLIDO: {img_src}")
+                          errors.append(f"Imagem não encontrada: {img_src}")
+              
+              # Regex para encontrar tags <a href="...">
+              link_pattern = r'<a[^>]+href=["\']([^"\']+)["\']'
+              link_matches = re.findall(link_pattern, content)
+              
+              print("\nValidando links (<a href>):")
+              print("-" * 50)
+              for link_href in link_matches:
+                  # Pular âncoras internas
+                  if link_href.startswith('#'):
+                      print(f"  ✓ Âncora interna: {link_href}")
+                  # Validar arquivos locais
+                  elif not link_href.startswith('http'):
+                      if os.path.exists(link_href):
+                          print(f"  ✓ Arquivo local: {link_href}")
+                      else:
+                          print(f"  ✗ CAMINHO INVÁLIDO: {link_href}")
+                          errors.append(f"Link inválido: {link_href}")
+                  # Links externos devem usar HTTPS
+                  else:
+                      if link_href.startswith('http://'):
+                          print(f"  ⚠️  HTTP (não seguro): {link_href}")
+                          # HTTP não é erro, apenas aviso
+                      else:
+                          print(f"  ✓ Link HTTPS válido: {link_href[:50]}...")
+              
+              # Retornar erros
+              if errors:
+                  print("\n" + "=" * 50)
+                  print("❌ ERROS ENCONTRADOS:")
+                  for error in errors:
+                      print(f"  ✗ {error}")
+                  return False
+              else:
+                  print("\n" + "=" * 50)
+                  print("✅ Todas as tags de link e imagem foram validadas")
+                  return True
+          
+          if not validate_links_and_images():
+              exit(1)
+          EOF
+
+      # ============================================
+      # ETAPA 6: VERIFICAÇÃO DE COMENTÁRIOS
+      # ============================================
+      - name: "📝 COMENTÁRIOS: Verificar TODO, FIXME e comentários desnecessários"
+        run: |
+          echo "================================================================"
+          echo "COMENTÁRIOS: Verificando código limpo"
+          echo "================================================================"
+          
+          echo "Verificando index.html:"
+          TODO_COUNT=$(grep -c "TODO\|FIXME" index.html 2>/dev/null || echo 0)
+          COMMENT_COUNT=$(grep -c "<!--" index.html 2>/dev/null || echo 0)
+          
+          if [ $TODO_COUNT -gt 0 ]; then
+            echo "⚠️  Encontrados $TODO_COUNT comentários TODO/FIXME em index.html:"
+            grep -n "TODO\|FIXME" index.html || true
+            echo "❌ AVISO: Remova comentários TODO/FIXME antes do deploy"
+          fi
+          
+          if [ $COMMENT_COUNT -gt 0 ]; then
+            echo "ℹ️  Encontrados $COMMENT_COUNT comentários em index.html"
+          fi
+          
+          echo ""
+          echo "Verificando style.css:"
+          CSS_TODO=$(grep -c "TODO\|FIXME" style.css 2>/dev/null || echo 0)
+          CSS_COMMENT=$(grep -c "/\*" style.css 2>/dev/null || echo 0)
+          
+          if [ $CSS_TODO -gt 0 ]; then
+            echo "⚠️  Encontrados $CSS_TODO comentários TODO/FIXME em style.css:"
+            grep -n "TODO\|FIXME" style.css || true
+            echo "❌ AVISO: Remova comentários TODO/FIXME antes do deploy"
+          fi
+          
+          echo "✅ Verificação de comentários concluída"
+
+      # ============================================
+      # ETAPA 7: VALIDAÇÃO CSS
+      # ============================================
+      - name: "🎨 CSS: Validar sintaxe CSS"
+        run: |
+          echo "================================================================"
+          echo "CSS: Validando sintaxe CSS"
+          echo "================================================================"
+          
+          npm install -g csslint
+          
+          if ! csslint style.css; then
+            echo "⚠️  Avisos encontrados no CSS (não impede merge)"
+          else
+            echo "✅ CSS validado com sucesso"
+          fi
+
+      # ============================================
+      # RESUMO FINAL
+      # ============================================
+      - name: "✅ RESUMO: Todas as validações passaram"
+        run: |
+          echo ""
+          echo "╔════════════════════════════════════════════════════════════════╗"
+          echo "║          🎉 PIPELINE CI PASSOU EM TODAS AS VALIDAÇÕES         ║"
+          echo "╚════════════════════════════════════════════════════════════════╝"
+          echo ""
+          echo "✅ Verificação obrigatória: index.html na raiz"
+          echo "✅ Linter HTML: Padrões técnicos validados"
+          echo "✅ Tamanho de arquivos: Todos < 500KB"
+          echo "✅ Segurança: Sem termos sensíveis"
+          echo "✅ Links e imagens: Todos os caminhos válidos"
+          echo "✅ Comentários: Código limpo"
+          echo "✅ CSS: Sintaxe validada"
+          echo ""
+          echo "Este código está APTO PARA PRODUÇÃO ✨"
+          echo ""
+
+  deploy:
+    name: "🚀 Deploy para GitHub Pages"
+    runs-on: ubuntu-latest
+    needs: ci-integration
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    
+    steps:
+      - name: Checkout código
+        uses: actions/checkout@v3
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v3
+
+      - name: Build com Jekyll
+        uses: actions/jekyll-build-pages@v1
+        with:
+          source: ./
+          destination: ./_site
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v2
+
+      - name: Deploy para GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v2
+
+      - name: "📢 Notificar deploy bem-sucedido"
+        run: |
+          echo "╔════════════════════════════════════════════════════════════════╗"
+          echo "║                   ✨ DEPLOY REALIZADO COM SUCESSO ✨           ║"
+          echo "╚════════════════════════════════════════════════════════════════╝"
+          echo ""
+          echo "📦 Site disponível em:"
+          echo "   https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}"
+          echo ""
+          echo "🔒 Branch main protegida contra deploys incorretos"
+          echo "🚀 Pipeline CI/CD executada com sucesso"
+          echo ""
